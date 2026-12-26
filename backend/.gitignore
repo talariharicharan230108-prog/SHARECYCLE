@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+uploads/items/*
+uploads/disputes/*
+!uploads/items/.gitkeep
+!uploads/disputes/.gitkeep
+coverage/
+*.log
+.DS_Store

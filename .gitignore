@@ -1,0 +1,18 @@
+# Root ignore rules
+node_modules/
+.env
+.env.local
+.env.*.local
+!.env.example
+backend/data/
+backend/logs/
+backend/uploads/items/*
+!backend/uploads/items/.gitkeep
+frontend/dist/
+coverage/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+Thumbs.db

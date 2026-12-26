@@ -1,0 +1,304 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "ShareCycle backend (localhost)",
+			"type": "shell",
+			"command": "cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\\backend\" && npm install && npm run dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Install ShareCycle backend dependencies",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"backend",
+				"install"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "ShareCycle backend npm prefix",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"backend",
+				"run",
+				"dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Install ShareCycle frontend dependencies",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"frontend",
+				"install"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "ShareCycle frontend localhost",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"frontend",
+				"run",
+				"dev",
+				"--",
+				"--host",
+				"0.0.0.0"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Check MongoDB service",
+			"type": "shell",
+			"command": "sc.exe",
+			"args": [
+				"query",
+				"MongoDB"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Check MongoDB service absolute",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\sc.exe",
+			"args": [
+				"query",
+				"MongoDB"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "List MongoDB services",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\sc.exe",
+			"args": [
+				"queryex",
+				"type=",
+				"service",
+				"state=",
+				"all"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Probe MongoDB port",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"-e",
+				"const n=require('node:net');const s=n.connect(27017,'127.0.0.1');s.setTimeout(2000);s.on('connect',()=>{console.log('REACHABLE');s.end()});s.on('timeout',()=>{console.log('TIMEOUT');s.destroy()});s.on('error',e=>console.log('UNREACHABLE '+e.code));"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Probe MongoDB local port",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"backend\\probe-mongo-local.js"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "ShareCycle backend verification",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"backend",
+				"run",
+				"dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "ShareCycle backend final verify",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"backend",
+				"run",
+				"dev"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Clean reinstall frontend dependencies",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"frontend",
+				"ci"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Verify frontend Vite",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"frontend",
+				"run",
+				"dev",
+				"--",
+				"--host",
+				"127.0.0.1"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Check mongod executable",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\where.exe",
+			"args": [
+				"mongod"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "ShareCycle Backend (local)",
+			"type": "shell",
+			"command": "npm start",
+			"args": [],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Start ShareCycle ephemeral MongoDB",
+			"type": "shell",
+			"command": "cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\\backend\" && node -e \"const {MongoMemoryServer}=require('mongodb-memory-server'); (async()=>{const s=await MongoMemoryServer.create({instance:{port:27017,dbName:'sharecycle'}}); console.log('MONGODB MEMORY READY '+s.getUri()); setInterval(()=>{},2147483647)})().catch(e=>{console.error(e);process.exit(1)})\""
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Start ShareCycle ephemeral MongoDB absolute",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\\backend\" && node -e \"const {MongoMemoryServer}=require('mongodb-memory-server'); (async()=>{const s=await MongoMemoryServer.create({instance:{port:27017,dbName:'sharecycle'}}); console.log('MONGODB MEMORY READY '+s.getUri()); setInterval(()=>{},2147483647)})().catch(e=>{console.error(e);process.exit(1)})\""
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Start ShareCycle memory Mongo",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\\backend\" && node start-memory-mongo.js"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "ShareCycle backend with memory Mongo",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\" && npm --prefix backend start"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Audit ShareCycle unit tests",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\" && npm --prefix backend run test:unit"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Audit ShareCycle core API tests",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\" && npm --prefix backend run test:api"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Audit ShareCycle full test sweep",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\" && npm --prefix backend test"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Audit ShareCycle aligned test suite",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/d",
+				"/c",
+				"cd /d \"C:\\Users\\haric\\OneDrive\\Documents\\SHARECYCLE BACKEND PROJECT\" && npm --prefix backend test"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		}
+	]
+}

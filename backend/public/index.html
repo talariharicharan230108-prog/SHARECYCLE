@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShareCycle — Lean Demo Console</title>
+    <link rel="stylesheet" href="/app/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <strong>ShareCycle</strong>
+        <span class="muted"> — Backend Engineering Demo</span>
+      </div>
+      <div class="topbar-right">
+        <span id="healthBadge" class="badge">Checking API...</span>
+        <span id="userBadge" class="muted"></span>
+        <button id="logoutBtn" class="btn btn-secondary hidden">Logout</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="alertBox" class="alert hidden"></div>
+
+      <!-- Auth View -->
+      <section id="authSection" class="card grid-2">
+        <div>
+          <h2>Login</h2>
+          <form id="loginForm" class="stack">
+            <label>Email <input type="email" name="email" placeholder="ananya.aiml@campus.edu" required /></label>
+            <label>Password <input type="password" name="password" placeholder="ChangeMe@Student123" required /></label>
+            <button type="submit" class="btn btn-primary">Sign In</button>
+          </form>
+          <p class="hint">
+            Seeded Student: <code>ananya.aiml@campus.edu</code> / <code>ChangeMe@Student123</code><br />
+            Seeded Admin: <code>admin@campus.edu</code> / <code>ChangeMe@Admin123</code>
+          </p>
+        </div>
+
+        <div>
+          <h2>Register (SQLite Verified)</h2>
+          <form id="registerForm" class="stack">
+            <label>Full Name <input type="text" name="fullName" required /></label>
+            <label>Email <input type="email" name="email" placeholder="student@campus.edu" required /></label>
+            <label>Password <input type="password" name="password" placeholder="StrongPass@123" required /></label>
+            <label>Institution
+              <select name="institutionCode" id="instSelect">
+                <option value="">Select institution</option>
+              </select>
+            </label>
+            <label>Department Code <input type="text" name="departmentCode" placeholder="AIML" /></label>
+            <label>Roll Number <input type="text" name="studentRollNumber" placeholder="AIML2024099" /></label>
+            <button type="submit" class="btn btn-primary">Create Student Account</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Authenticated App -->
+      <section id="appSection" class="hidden">
+        <nav class="tabs">
+          <button class="tab active" data-tab="items">1. Browse &amp; Add Items</button>
+          <button class="tab" data-tab="borrowing">2. Requests &amp; Transactions</button>
+          <button class="tab hidden" id="adminTabBtn" data-tab="admin">3. Admin &amp; CSV Export</button>
+        </nav>
+
+        <!-- Tab 1: Items -->
+        <div id="tab-items" class="tab-panel stack">
+          <div class="card">
+            <h3>Add New Item (with Magic-Byte Image Check)</h3>
+            <form id="addItemForm" class="grid-3">
+              <label>Title <input type="text" name="title" required minlength="3" /></label>
+              <label>Category
+                <select name="category" required>
+                  <option>Books</option>
+                  <option>Electronics</option>
+                  <option>Academic Equipment</option>
+                  <option>Sports Equipment</option>
+                  <option>Accessories</option>
+                  <option>Other</option>
+                </select>
+              </label>
+              <label>Condition
+                <select name="condition" required>
+                  <option>NEW</option>
+                  <option>LIKE_NEW</option>
+                  <option selected>GOOD</option>
+                  <option>FAIR</option>
+                  <option>WORN</option>
+                </select>
+              </label>
+              <label class="span-2">Description <input type="text" name="description" required minlength="10" /></label>
+              <label>Max Days <input type="number" name="maxBorrowDays" value="14" min="1" max="60" /></label>
+              <label class="span-2">Image (JPEG/PNG/WebP, optional) <input type="file" name="images" accept=".jpg,.jpeg,.png,.webp" /></label>
+              <div class="align-end">
+                <button type="submit" class="btn btn-primary">List Item</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="row-between">
+              <h3>Catalog</h3>
+              <form id="filterForm" class="row">
+                <input type="text" name="search" placeholder="Search items..." />
+                <select name="category">
+                  <option value="">All Categories</option>
+                  <option>Books</option>
+                  <option>Electronics</option>
+                  <option>Academic Equipment</option>
+                  <option>Sports Equipment</option>
+                  <option>Accessories</option>
+                  <option>Other</option>
+                </select>
+                <select name="sort">
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                  <option value="popular">Popular</option>
+                  <option value="title_asc">Title A–Z</option>
+                </select>
+                <button type="submit" class="btn btn-secondary">Apply</button>
+              </form>
+            </div>
+            <div id="itemsList" class="grid-3 mt"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Borrowing -->
+        <div id="tab-borrowing" class="tab-panel hidden stack">
+          <div class="row-between">
+            <h3>My Borrowing &amp; Lending Activity</h3>
+            <div class="row">
+              <button id="myCsvBtn" class="btn btn-secondary">Stream My CSV</button>
+              <button id="refreshBorrowBtn" class="btn btn-secondary">Refresh</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h4>Received Requests (As Owner)</h4>
+              <div id="receivedList" class="stack-sm"></div>
+            </div>
+            <div class="card">
+              <h4>Sent Requests (As Borrower)</h4>
+              <div id="sentList" class="stack-sm"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h4>Transactions (State Machine: APPROVED → BORROWED → RETURN_REQUESTED → RETURNED)</h4>
+            <div id="txnList" class="stack-sm"></div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Admin -->
+        <div id="tab-admin" class="tab-panel hidden stack">
+          <div class="row-between">
+            <h3>Admin Control Panel (RBAC Protected)</h3>
+            <div class="row">
+              <button id="adminCsvBtn" class="btn btn-primary">Stream All Transactions CSV</button>
+              <button id="refreshAdminBtn" class="btn btn-secondary">Refresh</button>
+            </div>
+          </div>
+          <div id="adminStats" class="grid-4"></div>
+          <div class="grid-2">
+            <div class="card">
+              <h4>SQLite Institutions &amp; Departments</h4>
+              <div id="adminInstList" class="stack-sm"></div>
+            </div>
+            <div class="card">
+              <h4>Recent Audit Logs (MongoDB + logs/audit.log)</h4>
+              <div id="adminAuditList" class="stack-sm"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app/app.js"></script>
+  </body>
+</html>

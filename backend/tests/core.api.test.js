@@ -1,0 +1,202 @@
+'use strict';
+
+const request = require('supertest');
+const {
+  setupTestEnvironment,
+  clearMongoCollections,
+  teardownTestEnvironment,
+} = require('./helpers/testApp');
+const { User } = require('../src/models');
+const { ROLES, ACCOUNT_STATUS } = require('../src/constants');
+
+let app;
+
+const futureDate = (daysAhead) => {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + daysAhead);
+  return d.toISOString().split('T')[0];
+};
+
+describe('ShareCycle Lean Core API Integration Suite', () => {
+  beforeAll(async () => {
+    app = await setupTestEnvironment();
+  });
+  afterEach(async () => {
+    await clearMongoCollections();
+  });
+  afterAll(async () => {
+    await teardownTestEnvironment();
+  });
+
+  async function register(overrides = {}) {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({
+        fullName: 'Test Student',
+        email: 'student@campus.edu',
+        password: 'Password@123',
+        institutionCode: 'DEMO_ENG',
+        departmentCode: 'AIML',
+        ...overrides,
+      });
+    return { res, token: res.body?.data?.token, user: res.body?.data?.user };
+  }
+
+  async function createAdmin() {
+    const password = 'AdminPassword@123';
+    await User.create({
+      fullName: 'Admin User',
+      email: 'admin@campus.edu',
+      passwordHash: await User.hashPassword(password),
+      role: ROLES.ADMIN,
+      accountStatus: ACCOUNT_STATUS.ACTIVE,
+      institutionCode: 'DEMO_ENG',
+      isInstitutionVerified: true,
+    });
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'admin@campus.edu', password });
+    return login.body.data.token;
+  }
+
+  test('health check reports MongoDB & SQLite connected', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.databases.mongodb.status).toBe('connected');
+    expect(res.body.databases.sqlite.status).toBe('connected');
+  });
+
+  test('auth, SQLite verification, role-escalation block, and token revocation', async () => {
+    const first = await register({ fullName: 'Ananya', email: 'ananya.aiml@campus.edu' });
+    expect(first.res.status).toBe(201);
+    expect(first.user.role).toBe('STUDENT');
+    expect(first.user.isInstitutionVerified).toBe(true);
+    expect(first.user.passwordHash).toBeUndefined();
+
+    const dup = await register({ email: 'ananya.aiml@campus.edu' });
+    expect(dup.res.status).toBe(409);
+
+    const escalation = await request(app).post('/api/auth/register').send({
+      fullName: 'Evil',
+      email: 'evil@campus.edu',
+      password: 'Password@123',
+      role: 'ADMIN',
+    });
+    expect(escalation.status).toBe(400);
+
+    const logout = await request(app)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${first.token}`);
+    expect(logout.status).toBe(200);
+
+    const afterLogout = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${first.token}`);
+    expect(afterLogout.status).toBe(401);
+    expect(afterLogout.body.code).toBe('TOKEN_REVOKED');
+  });
+
+  test('item CRUD, search/filter/sort, and ownership enforcement', async () => {
+    const owner = await register({ email: 'owner@campus.edu' });
+    const other = await register({ email: 'other@campus.edu' });
+
+    const created = await request(app)
+      .post('/api/items')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        title: 'Casio FX-991EX Calculator',
+        description: 'Scientific calculator in excellent condition for exams.',
+        category: 'Academic Equipment',
+        condition: 'LIKE_NEW',
+      });
+    expect(created.status).toBe(201);
+    const itemId = created.body.data.item._id;
+
+    const search = await request(app).get('/api/items?search=Casio&sort=title_asc');
+    expect(search.status).toBe(200);
+    expect(search.body.data.items).toHaveLength(1);
+
+    const forbiddenEdit = await request(app)
+      .patch(`/api/items/${itemId}`)
+      .set('Authorization', `Bearer ${other.token}`)
+      .send({ title: 'Hijacked' });
+    expect(forbiddenEdit.status).toBe(403);
+  });
+
+  test('borrow/return lifecycle, overlap prevention, and admin RBAC + CSV stream', async () => {
+    const owner = await register({ email: 'lender@campus.edu' });
+    const b1 = await register({ email: 'b1@campus.edu' });
+    const b2 = await register({ email: 'b2@campus.edu' });
+    const adminToken = await createAdmin();
+
+    const itemRes = await request(app)
+      .post('/api/items')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({
+        title: 'Arduino Uno Kit',
+        description: 'Complete electronics kit with jumper wires and sensors.',
+        category: 'Electronics',
+        condition: 'GOOD',
+      });
+    const itemId = itemRes.body.data.item._id;
+
+    const req1 = await request(app)
+      .post('/api/borrow-requests')
+      .set('Authorization', `Bearer ${b1.token}`)
+      .send({ itemId, startDate: futureDate(1), endDate: futureDate(5) });
+    expect(req1.status).toBe(201);
+
+    const req2 = await request(app)
+      .post('/api/borrow-requests')
+      .set('Authorization', `Bearer ${b2.token}`)
+      .send({ itemId, startDate: futureDate(3), endDate: futureDate(7) });
+    expect(req2.status).toBe(201);
+
+    const approve = await request(app)
+      .patch(`/api/borrow-requests/${req1.body.data.borrowRequest._id}/approve`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send();
+    expect(approve.status).toBe(200);
+    expect(approve.body.data.autoRejectedConflicts).toBe(1);
+    const txnId = approve.body.data.transaction._id;
+
+    // Overlap blocked
+    const overlap = await request(app)
+      .post('/api/borrow-requests')
+      .set('Authorization', `Bearer ${b2.token}`)
+      .send({ itemId, startDate: futureDate(2), endDate: futureDate(4) });
+    expect(overlap.status).toBe(409);
+
+    // Invalid jump blocked
+    const invalidJump = await request(app)
+      .patch(`/api/transactions/${txnId}/confirm-return`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ conditionAtReturn: 'GOOD' });
+    expect(invalidJump.status).toBe(409);
+
+    // Valid lifecycle
+    expect(
+      (await request(app).patch(`/api/transactions/${txnId}/hand-over`).set('Authorization', `Bearer ${owner.token}`).send({ conditionAtHandover: 'GOOD' })).status
+    ).toBe(200);
+    expect(
+      (await request(app).patch(`/api/transactions/${txnId}/request-return`).set('Authorization', `Bearer ${b1.token}`).send()).status
+    ).toBe(200);
+    expect(
+      (await request(app).patch(`/api/transactions/${txnId}/confirm-return`).set('Authorization', `Bearer ${owner.token}`).send({ conditionAtReturn: 'GOOD' })).status
+    ).toBe(200);
+
+    // Student blocked from admin endpoints
+    expect(
+      (await request(app).get('/api/admin/dashboard').set('Authorization', `Bearer ${owner.token}`)).status
+    ).toBe(403);
+
+    // Admin CSV stream works
+    const csv = await request(app)
+      .get('/api/admin/reports/transactions.csv')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(csv.status).toBe(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.text).toContain('Transaction ID,Item Title');
+    expect(csv.text).toContain('Arduino Uno Kit');
+  });
+});

@@ -1,0 +1,196 @@
+{
+  "info": {
+    "name": "ShareCycle Core API (Lean)",
+    "description": "Single clean Postman collection for ShareCycle core viva flows (Auth + RBAC, SQLite Registry, Items CRUD/Search, Borrow/Return Lifecycle, Admin Audit & Streamed CSV).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api" },
+    { "key": "studentToken", "value": "" },
+    { "key": "adminToken", "value": "" },
+    { "key": "itemId", "value": "" },
+    { "key": "requestId", "value": "" },
+    { "key": "transactionId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Health & SQLite Registry",
+      "item": [
+        { "name": "Health Check (Mongo + SQLite)", "request": { "method": "GET", "url": "{{baseUrl}}/health" } },
+        { "name": "List Verified Institutions (SQLite)", "request": { "method": "GET", "url": "{{baseUrl}}/institutions" } }
+      ]
+    },
+    {
+      "name": "2. Auth & Token Revocation",
+      "item": [
+        {
+          "name": "Register Student",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Priya Nair\",\n  \"email\": \"priya.demo@campus.edu\",\n  \"password\": \"StrongPass@123\",\n  \"institutionCode\": \"DEMO_ENG\",\n  \"departmentCode\": \"AIML\",\n  \"studentRollNumber\": \"AIML2024099\"\n}" },
+            "url": "{{baseUrl}}/auth/register"
+          }
+        },
+        {
+          "name": "Login Student",
+          "event": [{ "listen": "test", "script": { "exec": ["const j = pm.response.json(); if (j?.data?.token) pm.collectionVariables.set('studentToken', j.data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"ananya.aiml@campus.edu\",\n  \"password\": \"ChangeMe@Student123\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Login Admin",
+          "event": [{ "listen": "test", "script": { "exec": ["const j = pm.response.json(); if (j?.data?.token) pm.collectionVariables.set('adminToken', j.data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"admin@campus.edu\",\n  \"password\": \"ChangeMe@Admin123\"\n}" },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User (/auth/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/auth/me"
+          }
+        },
+        {
+          "name": "Logout (Revoke JWT)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Items (CRUD, Search, Filter, Sort)",
+      "item": [
+        { "name": "Browse Items (Search/Filter/Sort)", "request": { "method": "GET", "url": "{{baseUrl}}/items?search=Casio&category=Academic%20Equipment&sort=newest&page=1&limit=12" } },
+        {
+          "name": "Create Item",
+          "event": [{ "listen": "test", "script": { "exec": ["const j = pm.response.json(); if (j?.data?.item?._id) pm.collectionVariables.set('itemId', j.data.item._id);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"TI-84 Graphing Calculator\",\n  \"description\": \"Working calculator with USB cable for calculus and stats labs.\",\n  \"category\": \"Academic Equipment\",\n  \"condition\": \"GOOD\",\n  \"maxBorrowDays\": 14\n}" },
+            "url": "{{baseUrl}}/items"
+          }
+        },
+        {
+          "name": "Update Item (Owner Only)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"pickupLocation\": \"Central Library Desk 2\"\n}" },
+            "url": "{{baseUrl}}/items/{{itemId}}"
+          }
+        },
+        {
+          "name": "Delete Item (Soft Delete)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/items/{{itemId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Borrow & Return Lifecycle",
+      "item": [
+        {
+          "name": "Create Borrow Request",
+          "event": [{ "listen": "test", "script": { "exec": ["const j = pm.response.json(); if (j?.data?.borrowRequest?._id) pm.collectionVariables.set('requestId', j.data.borrowRequest._id);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"itemId\": \"{{itemId}}\",\n  \"startDate\": \"2027-01-10\",\n  \"endDate\": \"2027-01-13\",\n  \"message\": \"Needed for lab exam\"\n}" },
+            "url": "{{baseUrl}}/borrow-requests"
+          }
+        },
+        {
+          "name": "Approve Request (Atomic + Overlap Check)",
+          "event": [{ "listen": "test", "script": { "exec": ["const j = pm.response.json(); if (j?.data?.transaction?._id) pm.collectionVariables.set('transactionId', j.data.transaction._id);"] } }],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"decisionNote\": \"Meet at library entrance\"\n}" },
+            "url": "{{baseUrl}}/borrow-requests/{{requestId}}/approve"
+          }
+        },
+        {
+          "name": "Hand Over Item (APPROVED -> BORROWED)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"conditionAtHandover\": \"GOOD\"\n}" },
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/hand-over"
+          }
+        },
+        {
+          "name": "Request Return (BORROWED -> RETURN_REQUESTED)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"returnNotes\": \"Returning cleanly\"\n}" },
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/request-return"
+          }
+        },
+        {
+          "name": "Confirm Return (RETURN_REQUESTED -> RETURNED)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"conditionAtReturn\": \"GOOD\"\n}" },
+            "url": "{{baseUrl}}/transactions/{{transactionId}}/confirm-return"
+          }
+        },
+        {
+          "name": "Stream My Transactions CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/transactions/export/csv"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Admin (RBAC, Audit, Streamed CSV)",
+      "item": [
+        {
+          "name": "Admin Dashboard",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/admin/dashboard"
+          }
+        },
+        {
+          "name": "Admin Audit Logs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/admin/audit-logs?limit=20"
+          }
+        },
+        {
+          "name": "Admin Stream All Transactions CSV",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/admin/reports/transactions.csv"
+          }
+        }
+      ]
+    }
+  ]
+}
