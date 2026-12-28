@@ -146,6 +146,23 @@ const decisionNoteValidator = [
   body('decisionNote').optional().trim().isLength({ max: 400 }),
 ];
 
+const approveBorrowRequestValidator = [
+  body('decisionNote').optional().trim().isLength({ max: 400 }),
+  body('ownerPhone')
+    .trim()
+    .notEmpty()
+    .withMessage('Owner mobile number is required to approve a request')
+    .matches(/^[+\d\s()-]{7,20}$/)
+    .withMessage('Please enter a valid mobile number (digits, optional +, spaces, or dashes)')
+    .custom((value) => {
+      const digits = value.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) {
+        throw new Error('Mobile number must contain between 10 and 15 digits');
+      }
+      return true;
+    }),
+];
+
 // ---- Transactions ----
 const handoverValidator = [
   body('conditionAtHandover').notEmpty().isIn(ITEM_CONDITIONS),
@@ -178,6 +195,7 @@ module.exports = {
   listItemsQueryValidator,
   createBorrowRequestValidator,
   decisionNoteValidator,
+  approveBorrowRequestValidator,
   handoverValidator,
   requestReturnValidator,
   confirmReturnValidator,

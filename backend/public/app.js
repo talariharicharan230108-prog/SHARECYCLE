@@ -185,6 +185,8 @@ async function loadBorrowing() {
                      <button class="btn btn-primary btn-sm" data-req-action="approve" data-id="${r._id}">Approve</button>
                      <button class="btn btn-danger btn-sm" data-req-action="reject" data-id="${r._id}">Reject</button>
                    </div>`
+                : r.status === 'APPROVED' && r.ownerContactPhone
+                ? `<span class="muted">Shared with borrower: <strong>${escapeHtml(r.ownerContactPhone)}</strong></span>`
                 : ''
             }
           </div>`
@@ -201,7 +203,10 @@ async function loadBorrowing() {
             <span class="muted">Owner: ${escapeHtml(r.owner?.fullName)} (${escapeHtml(r.startDate?.slice(0, 10))} → ${escapeHtml(r.endDate?.slice(0, 10))})</span>
             ${
               r.status === 'PENDING'
-                ? `<button class="btn btn-secondary btn-sm" data-req-action="cancel" data-id="${r._id}">Cancel</button>`
+                ? `<span class="muted">Owner's mobile number will appear once approved.</span>
+                   <button class="btn btn-secondary btn-sm" data-req-action="cancel" data-id="${r._id}">Cancel</button>`
+                : r.status === 'APPROVED' && r.ownerContactPhone
+                ? `<span>Owner Mobile: <a href="tel:${escapeHtml(r.ownerContactPhone.replace(/\s+/g, ''))}"><strong>${escapeHtml(r.ownerContactPhone)}</strong></a></span>`
                 : ''
             }
           </div>`
@@ -234,6 +239,11 @@ async function loadBorrowing() {
                   <span class="badge ${t.status === 'RETURNED' ? 'badge-ok' : 'badge-warn'}">${escapeHtml(t.status)}</span>
                 </div>
                 <span class="muted">Owner: ${escapeHtml(t.owner?.fullName)} • Borrower: ${escapeHtml(t.borrower?.fullName)} • Due: ${escapeHtml(t.expectedReturnDate?.slice(0, 10))}</span>
+                ${
+                  t.ownerContactPhone
+                    ? `<span>Owner Mobile: <a href="tel:${escapeHtml(t.ownerContactPhone.replace(/\s+/g, ''))}"><strong>${escapeHtml(t.ownerContactPhone)}</strong></a></span>`
+                    : ''
+                }
                 <div class="row">${actions.join('')}</div>
               </div>`;
           })
@@ -393,11 +403,30 @@ document.addEventListener('click', async (e) => {
   if (!id) return;
   try {
     if (reqAction) {
+      const payload = { decisionNote: `Action: ${reqAction}` };
+      if (reqAction === 'approve') {
+        const entered = window.prompt(
+          'Enter your mobile number (10–15 digits) to share securely with the approved borrower:',
+          currentUser?.phone || ''
+        );
+        if (entered === null) return;
+        const cleaned = entered.trim();
+        const digits = cleaned.replace(/\D/g, '');
+        if (!cleaned || digits.length < 10 || digits.length > 15) {
+          showAlert('Please enter a valid mobile number (10–15 digits) to approve.', true);
+          return;
+        }
+        payload.ownerPhone = cleaned;
+      }
       await apiFetch(`/borrow-requests/${id}/${reqAction}`, {
         method: 'PATCH',
-        body: JSON.stringify({ decisionNote: `Action: ${reqAction}` }),
+        body: JSON.stringify(payload),
       });
-      showAlert(`Request ${REQ_VERB[reqAction] || 'updated'}.`);
+      showAlert(
+        reqAction === 'approve'
+          ? 'Request approved and mobile number shared with the borrower.'
+          : `Request ${REQ_VERB[reqAction] || 'updated'}.`
+      );
       await loadBorrowing();
       await loadItems();
     } else if (txnAction) {

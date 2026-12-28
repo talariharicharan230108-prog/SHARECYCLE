@@ -152,13 +152,40 @@ describe('ShareCycle Lean Core API Integration Suite', () => {
       .send({ itemId, startDate: futureDate(3), endDate: futureDate(7) });
     expect(req2.status).toBe(201);
 
-    const approve = await request(app)
+    // Approving without owner mobile number must fail validation
+    const missingPhone = await request(app)
       .patch(`/api/borrow-requests/${req1.body.data.borrowRequest._id}/approve`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send();
+    expect(missingPhone.status).toBe(400);
+
+    // Owner approves and securely shares mobile number with approved borrower
+    const ownerPhone = '9876543210';
+    const approve = await request(app)
+      .patch(`/api/borrow-requests/${req1.body.data.borrowRequest._id}/approve`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ ownerPhone });
     expect(approve.status).toBe(200);
     expect(approve.body.data.autoRejectedConflicts).toBe(1);
     const txnId = approve.body.data.transaction._id;
+
+    // Approved borrower sees owner's mobile number on sent requests & active transaction
+    const b1Sent = await request(app).get('/api/borrow-requests/sent').set('Authorization', `Bearer ${b1.token}`);
+    expect(b1Sent.status).toBe(200);
+    expect(b1Sent.body.data.requests[0].ownerContactPhone).toBe(ownerPhone);
+
+    const b1Txn = await request(app).get(`/api/transactions/${txnId}`).set('Authorization', `Bearer ${b1.token}`);
+    expect(b1Txn.status).toBe(200);
+    expect(b1Txn.body.data.transaction.ownerContactPhone).toBe(ownerPhone);
+
+    // Rejected borrower (b2) must NOT see owner's mobile number
+    const b2Sent = await request(app).get('/api/borrow-requests/sent').set('Authorization', `Bearer ${b2.token}`);
+    expect(b2Sent.status).toBe(200);
+    expect(b2Sent.body.data.requests[0].ownerContactPhone).toBeUndefined();
+
+    // Non-participant (b2) is blocked from reading b1's transaction
+    const b2Txn = await request(app).get(`/api/transactions/${txnId}`).set('Authorization', `Bearer ${b2.token}`);
+    expect(b2Txn.status).toBe(403);
 
     // Overlap blocked
     const overlap = await request(app)
@@ -184,6 +211,11 @@ describe('ShareCycle Lean Core API Integration Suite', () => {
     expect(
       (await request(app).patch(`/api/transactions/${txnId}/confirm-return`).set('Authorization', `Bearer ${owner.token}`).send({ conditionAtReturn: 'GOOD' })).status
     ).toBe(200);
+
+    // Privacy: once returned, owner mobile number is no longer exposed on the transaction
+    const b1ReturnedTxn = await request(app).get(`/api/transactions/${txnId}`).set('Authorization', `Bearer ${b1.token}`);
+    expect(b1ReturnedTxn.status).toBe(200);
+    expect(b1ReturnedTxn.body.data.transaction.ownerContactPhone).toBeUndefined();
 
     // Student blocked from admin endpoints
     expect(

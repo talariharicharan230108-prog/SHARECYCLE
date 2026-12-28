@@ -24,7 +24,8 @@ export const borrowApi = {
   create: (payload) => api.post('/borrow-requests', payload),
   sent: () => api.get('/borrow-requests/sent'),
   received: () => api.get('/borrow-requests/received'),
-  approve: (id) => api.patch(`/borrow-requests/${id}/approve`, { decisionNote: 'Approved' }),
+  approve: (id, ownerPhone) =>
+    api.patch(`/borrow-requests/${id}/approve`, { decisionNote: 'Approved', ownerPhone }),
   reject: (id) => api.patch(`/borrow-requests/${id}/reject`, { decisionNote: 'Rejected' }),
   cancel: (id) => api.patch(`/borrow-requests/${id}/cancel`, { decisionNote: 'Cancelled' }),
 };

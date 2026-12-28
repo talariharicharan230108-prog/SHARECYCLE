@@ -62,6 +62,10 @@ export default function App() {
   const [received, setReceived] = useState([]);
   const [sent, setSent] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [approveModal, setApproveModal] = useState(null); // { id, itemTitle, borrowerName }
+  const [ownerPhoneInput, setOwnerPhoneInput] = useState('');
+  const [approveError, setApproveError] = useState('');
+  const [approving, setApproving] = useState(false);
 
   // Admin state
   const [adminStats, setAdminStats] = useState(null);
@@ -217,6 +221,40 @@ export default function App() {
       loadItems();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    }
+  };
+
+  const openApproveModal = (request) => {
+    setApproveError('');
+    setOwnerPhoneInput(user?.phone || '');
+    setApproveModal({
+      id: request._id,
+      itemTitle: request.item?.title || 'Item',
+      borrowerName: request.borrower?.fullName || 'Borrower',
+    });
+  };
+
+  const handleConfirmApprove = async (e) => {
+    e.preventDefault();
+    const cleaned = ownerPhoneInput.trim();
+    const digits = cleaned.replace(/\D/g, '');
+    if (!cleaned || !/^[+\d\s()-]{7,20}$/.test(cleaned) || digits.length < 10 || digits.length > 15) {
+      setApproveError('Please enter a valid mobile number (10–15 digits).');
+      return;
+    }
+    setApproving(true);
+    setApproveError('');
+    try {
+      await borrowApi.approve(approveModal.id, cleaned);
+      setApproveModal(null);
+      setOwnerPhoneInput('');
+      notify('Request approved! Your mobile number was shared securely with the borrower.');
+      loadBorrowing();
+      loadItems();
+    } catch (err) {
+      setApproveError(extractErrorMessage(err));
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -553,8 +591,13 @@ export default function App() {
                         </div>
                         {r.status === 'PENDING' && (
                           <div className="flex gap-2 pt-1">
-                            <button onClick={() => handleRequestAction(r._id, 'approve')} className="btn-primary !py-1 !text-xs">Approve</button>
+                            <button onClick={() => openApproveModal(r)} className="btn-primary !py-1 !text-xs">Approve</button>
                             <button onClick={() => handleRequestAction(r._id, 'reject')} className="btn-danger !py-1 !text-xs">Reject</button>
+                          </div>
+                        )}
+                        {r.status === 'APPROVED' && r.ownerContactPhone && (
+                          <div className="mt-1 rounded bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                            Shared with borrower: <strong>{r.ownerContactPhone}</strong>
                           </div>
                         )}
                       </div>
@@ -574,9 +617,23 @@ export default function App() {
                           Owner: {r.owner?.fullName} ({r.startDate?.slice(0, 10)} → {r.endDate?.slice(0, 10)})
                         </div>
                         {r.status === 'PENDING' && (
-                          <button onClick={() => handleRequestAction(r._id, 'cancel')} className="btn-secondary !py-1 !text-xs">
-                            Cancel
-                          </button>
+                          <div className="space-y-1.5 pt-1">
+                            <p className="text-xs text-slate-500">
+                              Owner&apos;s mobile number will appear here once approved.
+                            </p>
+                            <button onClick={() => handleRequestAction(r._id, 'cancel')} className="btn-secondary !py-1 !text-xs">
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                        {r.status === 'APPROVED' && r.ownerContactPhone && (
+                          <div className="mt-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                            Owner Mobile:{' '}
+                            <a href={`tel:${r.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
+                              {r.ownerContactPhone}
+                            </a>{' '}
+                            <span className="text-emerald-700">(tap to call &amp; coordinate pickup)</span>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -598,6 +655,15 @@ export default function App() {
                         <div className="text-xs text-slate-500">
                           Owner: {t.owner?.fullName} • Borrower: {t.borrower?.fullName} • Due: {t.expectedReturnDate?.slice(0, 10)}
                         </div>
+                        {t.ownerContactPhone && (
+                          <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                            {isOwner ? 'Your mobile shared for this borrow: ' : 'Owner Mobile: '}
+                            <a href={`tel:${t.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
+                              {t.ownerContactPhone}
+                            </a>
+                            {isBorrower && <span className="text-emerald-700"> (call to coordinate pickup/return)</span>}
+                          </div>
+                        )}
                         <div className="flex flex-wrap gap-2 pt-1">
                           {t.status === 'APPROVED' && isOwner && (
                             <button onClick={() => handleTxnAction(t._id, 'handOver')} className="btn-primary !py-1 !text-xs">Hand Over</button>
@@ -665,6 +731,56 @@ export default function App() {
           </>
         )}
       </main>
+
+      {approveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <form onSubmit={handleConfirmApprove} className="card w-full max-w-md space-y-4 bg-white p-6 shadow-xl">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Approve Request &amp; Share Mobile</h3>
+              <p className="mt-1 text-xs text-slate-600">
+                Enter your mobile number to approve <strong>{approveModal.borrowerName}</strong>&apos;s request for{' '}
+                <strong>{approveModal.itemTitle}</strong>.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700" htmlFor="ownerPhoneInput">
+                Your Mobile Number *
+              </label>
+              <input
+                id="ownerPhoneInput"
+                type="tel"
+                className="input-field"
+                placeholder="e.g. 9876543210 or +91 9876543210"
+                value={ownerPhoneInput}
+                onChange={(e) => setOwnerPhoneInput(e.target.value)}
+                required
+                autoFocus
+              />
+              <p className="text-[11px] text-slate-500">
+                Private: only this approved borrower can view your number while the borrow is active. It is hidden automatically after return or cancellation.
+              </p>
+            </div>
+            {approveError && (
+              <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                {approveError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setApproveModal(null)}
+                disabled={approving}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-primary" disabled={approving}>
+                {approving ? 'Approving...' : 'Approve & Share Number'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

@@ -53,6 +53,13 @@ const transactionSchema = new mongoose.Schema(
     handoverNotes: { type: String, trim: true, maxlength: 400, default: '' },
     conditionAtReturn: { type: String, enum: [...ITEM_CONDITIONS, null], default: null },
     returnNotes: { type: String, trim: true, maxlength: 400, default: '' },
+    ownerContactPhone: {
+      type: String,
+      trim: true,
+      maxlength: 20,
+      default: null,
+      select: false,
+    },
     history: { type: [statusHistorySchema], default: [] },
   },
   { timestamps: true, versionKey: false }

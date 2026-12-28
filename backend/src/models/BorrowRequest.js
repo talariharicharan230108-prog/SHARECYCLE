@@ -64,6 +64,13 @@ const borrowRequestSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    ownerContactPhone: {
+      type: String,
+      trim: true,
+      maxlength: 20,
+      default: null,
+      select: false,
+    },
     transaction: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Transaction',

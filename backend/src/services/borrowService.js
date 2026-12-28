@@ -136,8 +136,9 @@ async function listRequests(filter, query = {}) {
   const { page, limit, skip } = parsePagination(query, { page: 1, limit: 15, maxLimit: 50 });
   if (query.status) filter.status = query.status;
 
-  const [requests, total] = await Promise.all([
+  const [rawRequests, total] = await Promise.all([
     BorrowRequest.find(filter)
+      .select('+ownerContactPhone')
       .populate('item', 'title category condition images status isAvailable pickupLocation')
       .populate('owner', 'fullName email institutionCode departmentCode')
       .populate('borrower', 'fullName email institutionCode departmentCode isInstitutionVerified')
@@ -149,10 +150,18 @@ async function listRequests(filter, query = {}) {
     BorrowRequest.countDocuments(filter),
   ]);
 
+  // Privacy: only expose the owner's contact number on approved requests
+  const requests = rawRequests.map((r) => {
+    if (r.status !== BORROW_REQUEST_STATUS.APPROVED) {
+      delete r.ownerContactPhone;
+    }
+    return r;
+  });
+
   return { requests, pagination: buildPaginationMeta(total, page, limit) };
 }
 
-async function executeApprovalCore(requestId, decisionNote, user, session = null) {
+async function executeApprovalCore(requestId, decisionNote, ownerPhone, user, session = null) {
   const opts = session ? { session } : {};
   const request = await BorrowRequest.findById(requestId, null, opts);
   if (!request) throw ApiError.notFound('Borrowing request not found');
@@ -184,6 +193,7 @@ async function executeApprovalCore(requestId, decisionNote, user, session = null
       $set: {
         status: BORROW_REQUEST_STATUS.APPROVED,
         decisionNote: decisionNote || '',
+        ownerContactPhone: ownerPhone || null,
         decidedAt: new Date(),
         decidedBy: user._id,
       },
@@ -203,6 +213,7 @@ async function executeApprovalCore(requestId, decisionNote, user, session = null
           borrower: updatedRequest.borrower,
           startDate: updatedRequest.startDate,
           expectedReturnDate: updatedRequest.endDate,
+          ownerContactPhone: ownerPhone || null,
           status: TRANSACTION_STATUS.APPROVED,
           history: [
             {
@@ -222,7 +233,7 @@ async function executeApprovalCore(requestId, decisionNote, user, session = null
     if (!session) {
       await BorrowRequest.updateOne(
         { _id: updatedRequest._id },
-        { $set: { status: BORROW_REQUEST_STATUS.PENDING, decidedAt: null, decidedBy: null } }
+        { $set: { status: BORROW_REQUEST_STATUS.PENDING, ownerContactPhone: null, decidedAt: null, decidedBy: null } }
       );
     }
     throw err;
@@ -260,7 +271,7 @@ async function executeApprovalCore(requestId, decisionNote, user, session = null
   };
 }
 
-async function approveBorrowRequest(requestId, { decisionNote = '' } = {}, user, req = null) {
+async function approveBorrowRequest(requestId, { decisionNote = '', ownerPhone = null } = {}, user, req = null) {
   let result;
   let concurrencyStrategy = 'ATOMIC_LOCK_FALLBACK';
 
@@ -269,7 +280,7 @@ async function approveBorrowRequest(requestId, { decisionNote = '' } = {}, user,
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
-        result = await executeApprovalCore(requestId, decisionNote, user, session);
+        result = await executeApprovalCore(requestId, decisionNote, ownerPhone, user, session);
       });
     } finally {
       await session.endSession();
@@ -279,7 +290,7 @@ async function approveBorrowRequest(requestId, { decisionNote = '' } = {}, user,
     if (!targetReq) throw ApiError.notFound('Borrowing request not found');
     await acquireItemLock(targetReq.item);
     try {
-      result = await executeApprovalCore(requestId, decisionNote, user, null);
+      result = await executeApprovalCore(requestId, decisionNote, ownerPhone, user, null);
     } finally {
       await releaseItemLock(targetReq.item);
     }
@@ -295,6 +306,7 @@ async function approveBorrowRequest(requestId, { decisionNote = '' } = {}, user,
       transactionId: String(result.transaction._id),
       itemId: String(result.itemId),
       autoRejectedConflicts: result.autoRejectedConflicts,
+      ownerContactShared: Boolean(ownerPhone),
       concurrencyStrategy,
     },
     req,
@@ -353,8 +365,9 @@ async function listTransactions(filter, query = {}) {
   const { page, limit, skip } = parsePagination(query, { page: 1, limit: 15, maxLimit: 100 });
   if (query.status) filter.status = query.status;
 
-  const [transactions, total] = await Promise.all([
+  const [rawTransactions, total] = await Promise.all([
     Transaction.find(filter)
+      .select('+ownerContactPhone')
       .populate('item', 'title category condition images pickupLocation')
       .populate('owner', 'fullName email institutionCode departmentCode')
       .populate('borrower', 'fullName email institutionCode departmentCode')
@@ -365,11 +378,20 @@ async function listTransactions(filter, query = {}) {
     Transaction.countDocuments(filter),
   ]);
 
+  // Privacy: only expose the owner's contact number while the transaction is active
+  const transactions = rawTransactions.map((t) => {
+    if (!ACTIVE_RESERVATION_STATUSES.includes(t.status)) {
+      delete t.ownerContactPhone;
+    }
+    return t;
+  });
+
   return { transactions, pagination: buildPaginationMeta(total, page, limit) };
 }
 
 async function getTransactionById(transactionId, user) {
   const transaction = await Transaction.findById(transactionId)
+    .select('+ownerContactPhone')
     .populate('item', 'title description category condition images pickupLocation status')
     .populate('owner', 'fullName email institutionCode departmentCode')
     .populate('borrower', 'fullName email institutionCode departmentCode')
@@ -379,6 +401,9 @@ async function getTransactionById(transactionId, user) {
   if (!transaction) throw ApiError.notFound('Transaction not found');
 
   assertParticipantOrAdmin(transaction.owner?._id || transaction.owner, transaction.borrower?._id || transaction.borrower, user);
+  if (!ACTIVE_RESERVATION_STATUSES.includes(transaction.status)) {
+    delete transaction.ownerContactPhone;
+  }
   return transaction;
 }
 

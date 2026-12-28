@@ -10,6 +10,7 @@ const {
   validatePaginationQuery,
   createBorrowRequestValidator,
   decisionNoteValidator,
+  approveBorrowRequestValidator,
 } = require('../validators');
 
 const router = express.Router();
@@ -48,7 +49,7 @@ router.get(
 router.patch(
   '/:id/approve',
   validateObjectIdParam('id'),
-  decisionNoteValidator,
+  approveBorrowRequestValidator,
   validate,
   asyncHandler(async (req, res) => {
     const result = await borrowService.approveBorrowRequest(req.params.id, req.body, req.user, req);
