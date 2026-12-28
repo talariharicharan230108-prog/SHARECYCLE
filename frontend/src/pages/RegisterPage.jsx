@@ -15,7 +15,7 @@ export default function RegisterPage() {
     fullName: '',
     email: '',
     password: '',
-    institutionCode: 'DEMO_ENG',
+    institutionCode: 'AURORA',
     departmentCode: 'AIML',
     studentRollNumber: '',
     yearOfStudy: '3',
@@ -108,7 +108,7 @@ export default function RegisterPage() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="label-text" htmlFor="email">Institutional Email *</label>
+              <label className="label-text" htmlFor="email">ENTER VALID MAIL HERE *</label>
               <input
                 id="email"
                 name="email"
@@ -116,7 +116,7 @@ export default function RegisterPage() {
                 required
                 value={form.email}
                 onChange={handleChange}
-                placeholder="you@campus.edu"
+                placeholder="ENTER VALID MAIL HERE"
                 className="input-field"
               />
             </div>

@@ -109,63 +109,68 @@ async function initializeSchema() {
 }
 
 async function seedDefaultInstitutionsIfEmpty() {
-  const existing = await get('SELECT COUNT(*) AS count FROM institutions;');
-  if (existing && existing.count > 0) return;
+  // Remove legacy demo institutions if present (cascades their demo departments/verifications)
+  await run(`DELETE FROM institutions WHERE code IN ('DEMO_ENG', 'NIT_DEMO');`);
 
   const defaults = [
     {
-      code: 'DEMO_ENG',
-      name: 'Campus Institute of Technology',
-      email_domain: 'campus.edu',
-      city: 'Bengaluru',
-      state: 'Karnataka',
+      code: 'AURORA',
+      name: 'AURORA DEEMED TO BE UNIVERSITY',
+      email_domain: 'aurora.edu.in',
+      city: 'Hyderabad',
+      state: 'Telangana',
       departments: [
         ['AIML', 'Artificial Intelligence & Machine Learning'],
         ['CSE', 'Computer Science & Engineering'],
         ['ECE', 'Electronics & Communication Engineering'],
-        ['MECH', 'Mechanical Engineering'],
-        ['CIVIL', 'Civil Engineering'],
+        ['DS', 'Data Science'],
+        ['IT', 'Information Technology'],
       ],
       verifications: [
-        ['AIML2024001', 'ananya.aiml@campus.edu', 'VERIFIED'],
-        ['AIML2024002', 'rohan.aiml@campus.edu', 'VERIFIED'],
-        ['CSE2024010', 'meera.cse@campus.edu', 'VERIFIED'],
-        ['ECE2024005', 'karthik.ece@campus.edu', 'VERIFIED'],
-        ['ADMIN001', 'admin@campus.edu', 'VERIFIED'],
+        ['AIML2024001', 'ananya.aiml@aurora.edu.in', 'VERIFIED'],
+        ['ADMIN001', 'admin@aurora.edu.in', 'VERIFIED'],
       ],
     },
     {
-      code: 'NIT_DEMO',
-      name: 'National Engineering College',
-      email_domain: 'nec.ac.in',
+      code: 'NIAT',
+      name: 'NXTWAVE INSTITUTE OF ADVANCED TECHNOLOGY',
+      email_domain: 'niat.ac.in',
       city: 'Hyderabad',
       state: 'Telangana',
       departments: [
-        ['AIML', 'AI & Machine Learning'],
+        ['AIML', 'Artificial Intelligence & Machine Learning'],
+        ['CSE', 'Computer Science & Engineering'],
         ['DS', 'Data Science'],
-        ['EEE', 'Electrical & Electronics Engineering'],
+        ['CYBER', 'Cyber Security'],
       ],
       verifications: [
-        ['DS2024012', 'priya.ds@nec.ac.in', 'VERIFIED'],
+        ['CSE2024001', 'student@niat.ac.in', 'VERIFIED'],
       ],
     },
   ];
 
   for (const inst of defaults) {
-    const { lastID: institutionId } = await run(
-      `INSERT INTO institutions (code, name, email_domain, city, state, is_verified)
+    await run(
+      `INSERT OR IGNORE INTO institutions (code, name, email_domain, city, state, is_verified)
        VALUES (?, ?, ?, ?, ?, 1);`,
       [inst.code, inst.name, inst.email_domain, inst.city, inst.state]
     );
+    const instRow = await get('SELECT id FROM institutions WHERE code = ?;', [inst.code]);
+    if (!instRow) continue;
+    const institutionId = instRow.id;
 
     const deptIdByCode = {};
     for (const [deptCode, deptName] of inst.departments) {
-      const { lastID: deptId } = await run(
-        `INSERT INTO departments (institution_id, code, name)
+      await run(
+        `INSERT OR IGNORE INTO departments (institution_id, code, name)
          VALUES (?, ?, ?);`,
         [institutionId, deptCode, deptName]
       );
-      deptIdByCode[deptCode] = deptId;
+      const deptRow = await get(
+        'SELECT id FROM departments WHERE institution_id = ? AND code = ?;',
+        [institutionId, deptCode]
+      );
+      if (deptRow) deptIdByCode[deptCode] = deptRow.id;
     }
 
     for (const [rollNo, email, status] of inst.verifications) {
@@ -180,7 +185,7 @@ async function seedDefaultInstitutionsIfEmpty() {
     }
   }
 
-  logger.info('Seeded default SQLite institutions, departments, and verification records.');
+  logger.info('Seeded default SQLite institutions (AURORA & NIAT), departments, and verification records.');
 }
 
 async function connectSqlite(dbPath = config.sqliteDbPath) {

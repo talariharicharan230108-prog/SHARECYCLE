@@ -339,7 +339,7 @@ export default function App() {
               <input
                 className="input-field"
                 type="email"
-                placeholder="Institutional Email"
+                placeholder="ENTER VALID MAIL HERE"
                 value={regForm.email}
                 onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
                 required

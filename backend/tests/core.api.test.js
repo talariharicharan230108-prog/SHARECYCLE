@@ -33,9 +33,9 @@ describe('ShareCycle Lean Core API Integration Suite', () => {
       .post('/api/auth/register')
       .send({
         fullName: 'Test Student',
-        email: 'student@campus.edu',
+        email: 'student@aurora.edu.in',
         password: 'Password@123',
-        institutionCode: 'DEMO_ENG',
+        institutionCode: 'AURORA',
         departmentCode: 'AIML',
         ...overrides,
       });
@@ -50,7 +50,7 @@ describe('ShareCycle Lean Core API Integration Suite', () => {
       passwordHash: await User.hashPassword(password),
       role: ROLES.ADMIN,
       accountStatus: ACCOUNT_STATUS.ACTIVE,
-      institutionCode: 'DEMO_ENG',
+      institutionCode: 'AURORA',
       isInstitutionVerified: true,
     });
     const login = await request(app)
@@ -67,13 +67,13 @@ describe('ShareCycle Lean Core API Integration Suite', () => {
   });
 
   test('auth, SQLite verification, role-escalation block, and token revocation', async () => {
-    const first = await register({ fullName: 'Ananya', email: 'ananya.aiml@campus.edu' });
+    const first = await register({ fullName: 'Ananya', email: 'ananya.aiml@aurora.edu.in' });
     expect(first.res.status).toBe(201);
     expect(first.user.role).toBe('STUDENT');
     expect(first.user.isInstitutionVerified).toBe(true);
     expect(first.user.passwordHash).toBeUndefined();
 
-    const dup = await register({ email: 'ananya.aiml@campus.edu' });
+    const dup = await register({ email: 'ananya.aiml@aurora.edu.in' });
     expect(dup.res.status).toBe(409);
 
     const escalation = await request(app).post('/api/auth/register').send({
