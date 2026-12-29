@@ -31,7 +31,8 @@ router.get(
     const ext = dotIdx >= 0 ? filename.slice(dotIdx).toLowerCase() : '';
     res.setHeader('Content-Type', MIME_MAP[ext] || 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     await pipeline(fs.createReadStream(safePath), res);
   })
 );
@@ -59,6 +60,7 @@ router.get(
     const ext = dotIdx >= 0 ? filename.slice(dotIdx).toLowerCase() : '';
     res.setHeader('Content-Type', MIME_MAP[ext] || 'application/octet-stream');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', 'private, no-store');
     await pipeline(fs.createReadStream(safePath), res);
   })

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   healthApi,
   authApi,
@@ -8,7 +8,7 @@ import {
   transactionsApi,
   adminApi,
 } from './api/endpoints';
-import { extractErrorMessage } from './api/axios';
+import { extractErrorMessage, resolveAssetUrl } from './api/axios';
 
 const CATEGORIES = ['Books', 'Electronics', 'Academic Equipment', 'Sports Equipment', 'Accessories', 'Other'];
 const CONDITIONS = ['NEW', 'LIKE_NEW', 'GOOD', 'FAIR', 'WORN'];
@@ -28,12 +28,67 @@ const downloadBlob = (blob, filename) => {
   URL.revokeObjectURL(url);
 };
 
+function Spinner({ className = 'h-4 w-4 text-current' }) {
+  return (
+    <svg className={`animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+    </svg>
+  );
+}
+
+function SectionLoader({ text = 'Loading...' }) {
+  return (
+    <div className="flex items-center justify-center gap-2.5 py-8 text-sm font-medium text-slate-500">
+      <Spinner className="h-5 w-5 text-teal-700" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function ItemImage({ image, alt, className = 'h-36 w-full rounded object-cover', onClick }) {
+  const [broken, setBroken] = useState(false);
+  const src = resolveAssetUrl(image?.url);
+
+  if (!src || broken) {
+    return (
+      <div
+        className={`flex items-center justify-center rounded border border-dashed border-slate-300 bg-slate-100 text-xs text-slate-500 ${className}`}
+      >
+        Image unavailable
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onClick={onClick}
+      onError={() => setBroken(true)}
+      className={`${className} bg-slate-100 ${onClick ? 'cursor-zoom-in transition hover:opacity-90' : ''}`}
+    />
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [health, setHealth] = useState(null);
   const [tab, setTab] = useState('items');
   const [notice, setNotice] = useState(null);
   const [institutions, setInstitutions] = useState([]);
+
+  // Loading states
+  const [authChecking, setAuthChecking] = useState(Boolean(localStorage.getItem('sharecycle_token')));
+  const [authBusy, setAuthBusy] = useState(''); // 'login' | 'register' | 'logout' | ''
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [creatingItem, setCreatingItem] = useState(false);
+  const [busyItemKey, setBusyItemKey] = useState(''); // `${action}:${itemId}`
+  const [borrowingLoading, setBorrowingLoading] = useState(false);
+  const [busyActionKey, setBusyActionKey] = useState(''); // `${type}:${id}:${action}`
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(''); // 'my' | 'admin' | ''
 
   // Auth form states
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
@@ -56,7 +111,10 @@ export default function App() {
     condition: 'GOOD',
     maxBorrowDays: 14,
   });
-  const [imageFile, setImageFile] = useState(null);
+  const [imageFiles, setImageFiles] = useState([]);
+  const [imagePreviews, setImagePreviews] = useState([]);
+  const [lightboxImage, setLightboxImage] = useState(null); // { url, title }
+  const fileInputRef = useRef(null);
 
   // Borrowing state
   const [received, setReceived] = useState([]);
@@ -77,16 +135,45 @@ export default function App() {
     setTimeout(() => setNotice(null), 4500);
   };
 
+  // Manage local preview object URLs safely
+  useEffect(() => {
+    const urls = imageFiles.map((file) => ({
+      name: file.name,
+      url: URL.createObjectURL(file),
+    }));
+    setImagePreviews(urls);
+    return () => {
+      urls.forEach((p) => URL.revokeObjectURL(p.url));
+    };
+  }, [imageFiles]);
+
+  const handleFileSelection = (e) => {
+    const selected = Array.from(e.target.files || []).slice(0, 5);
+    if ((e.target.files?.length || 0) > 5) {
+      notify('You can upload up to 5 images per item. Keeping the first 5.', true);
+    }
+    setImageFiles(selected);
+  };
+
+  const clearSelectedImages = () => {
+    setImageFiles([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const loadItems = useCallback(async (activeFilters = filters) => {
+    setItemsLoading(true);
     try {
       const res = await itemsApi.list(activeFilters);
       setItems(res.data.data.items || []);
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setItemsLoading(false);
     }
   }, [filters]);
 
   const loadBorrowing = useCallback(async () => {
+    setBorrowingLoading(true);
     try {
       const [recvRes, sentRes, txnRes] = await Promise.all([
         borrowApi.received(),
@@ -98,10 +185,13 @@ export default function App() {
       setTransactions(txnRes.data.data.transactions || []);
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setBorrowingLoading(false);
     }
   }, []);
 
   const loadAdmin = useCallback(async () => {
+    setAdminLoading(true);
     try {
       const [dashRes, instRes, logRes] = await Promise.all([
         adminApi.dashboard(),
@@ -113,6 +203,8 @@ export default function App() {
       setAuditLogs(logRes.data.data.logs || []);
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setAdminLoading(false);
     }
   }, []);
 
@@ -127,6 +219,7 @@ export default function App() {
       .catch(() => {});
 
     if (localStorage.getItem('sharecycle_token')) {
+      setAuthChecking(true);
       authApi
         .me()
         .then((res) => {
@@ -136,13 +229,15 @@ export default function App() {
           loadBorrowing();
           if (me.role === 'ADMIN') loadAdmin();
         })
-        .catch(() => localStorage.removeItem('sharecycle_token'));
+        .catch(() => localStorage.removeItem('sharecycle_token'))
+        .finally(() => setAuthChecking(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setAuthBusy('login');
     try {
       const res = await authApi.login(loginForm);
       localStorage.setItem('sharecycle_token', res.data.data.token);
@@ -154,11 +249,14 @@ export default function App() {
       if (me.role === 'ADMIN') loadAdmin();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setAuthBusy('');
     }
   };
 
   const handleRegister = async (e) => {
     e.preventDefault();
+    setAuthBusy('register');
     try {
       const res = await authApi.register(regForm);
       localStorage.setItem('sharecycle_token', res.data.data.token);
@@ -168,38 +266,47 @@ export default function App() {
       loadBorrowing();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setAuthBusy('');
     }
   };
 
   const handleLogout = async () => {
+    setAuthBusy('logout');
     try {
       await authApi.logout();
     } catch {
       /* ignore */
+    } finally {
+      localStorage.removeItem('sharecycle_token');
+      setUser(null);
+      setTab('items');
+      setAuthBusy('');
+      notify('Logged out and JWT revoked server-side.');
     }
-    localStorage.removeItem('sharecycle_token');
-    setUser(null);
-    setTab('items');
-    notify('Logged out and JWT revoked server-side.');
   };
 
   const handleCreateItem = async (e) => {
     e.preventDefault();
+    setCreatingItem(true);
     try {
       const fd = new FormData();
       Object.entries(newItem).forEach(([k, v]) => fd.append(k, String(v)));
-      if (imageFile) fd.append('images', imageFile);
+      imageFiles.forEach((file) => fd.append('images', file));
       await itemsApi.create(fd);
       setNewItem({ title: '', description: '', category: 'Academic Equipment', condition: 'GOOD', maxBorrowDays: 14 });
-      setImageFile(null);
+      clearSelectedImages();
       notify('Item listed successfully.');
       loadItems();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setCreatingItem(false);
     }
   };
 
   const handleRequestBorrow = async (itemId) => {
+    setBusyItemKey(`request:${itemId}`);
     try {
       await borrowApi.create({
         itemId,
@@ -211,16 +318,21 @@ export default function App() {
       loadBorrowing();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setBusyItemKey('');
     }
   };
 
   const handleDeleteItem = async (itemId) => {
+    setBusyItemKey(`delete:${itemId}`);
     try {
       await itemsApi.remove(itemId);
       notify('Item deleted.');
       loadItems();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setBusyItemKey('');
     }
   };
 
@@ -260,6 +372,7 @@ export default function App() {
 
   const handleRequestAction = async (id, action) => {
     const verb = { approve: 'approved', reject: 'rejected', cancel: 'cancelled' };
+    setBusyActionKey(`req:${id}:${action}`);
     try {
       await borrowApi[action](id);
       notify(`Request ${verb[action] || 'updated'}.`);
@@ -267,10 +380,13 @@ export default function App() {
       loadItems();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setBusyActionKey('');
     }
   };
 
   const handleTxnAction = async (id, action) => {
+    setBusyActionKey(`txn:${id}:${action}`);
     try {
       await transactionsApi[action](id);
       notify(`Transaction updated: ${action}.`);
@@ -278,10 +394,13 @@ export default function App() {
       loadItems();
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setBusyActionKey('');
     }
   };
 
   const handleExportCsv = async (isAdminExport) => {
+    setExportingCsv(isAdminExport ? 'admin' : 'my');
     try {
       const res = isAdminExport
         ? await adminApi.exportTransactionsCsv()
@@ -290,6 +409,8 @@ export default function App() {
       notify('CSV streamed successfully.');
     } catch (err) {
       notify(extractErrorMessage(err), true);
+    } finally {
+      setExportingCsv('');
     }
   };
 
@@ -303,11 +424,18 @@ export default function App() {
           </div>
           <div className="flex items-center gap-3 text-xs">
             <span
-              className={`rounded-full px-2.5 py-1 font-semibold ${
-                health?.success ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
+                !health
+                  ? 'bg-slate-100 text-slate-600'
+                  : health.success
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-rose-100 text-rose-800'
               }`}
             >
-              {health?.databases
+              {!health && <Spinner className="h-3 w-3 text-slate-500" />}
+              {!health
+                ? 'Checking API...'
+                : health.databases
                 ? `Mongo: ${health.databases.mongodb.status} | SQLite: ${health.databases.sqlite.status}`
                 : 'API Offline'}
             </span>
@@ -316,8 +444,13 @@ export default function App() {
                 <span className="text-slate-600">
                   {user.fullName} ({user.role}{user.isInstitutionVerified ? ' • Verified' : ''})
                 </span>
-                <button onClick={handleLogout} className="btn-secondary !py-1.5 !text-xs">
-                  Logout
+                <button
+                  onClick={handleLogout}
+                  disabled={authBusy === 'logout'}
+                  className="btn-secondary gap-1.5 !py-1.5 !text-xs"
+                >
+                  {authBusy === 'logout' && <Spinner className="h-3 w-3" />}
+                  {authBusy === 'logout' ? 'Logging out...' : 'Logout'}
                 </button>
               </>
             )}
@@ -338,14 +471,18 @@ export default function App() {
           </div>
         )}
 
-        {!user ? (
+        {authChecking ? (
+          <div className="card p-10">
+            <SectionLoader text="Restoring your ShareCycle session..." />
+          </div>
+        ) : !user ? (
           <div className="grid gap-5 md:grid-cols-2">
             <form onSubmit={handleLogin} className="card space-y-3 p-5">
               <h2 className="text-lg font-bold">Login</h2>
               <input
                 className="input-field"
                 type="email"
-                placeholder="Email (e.g. ananya.aiml@campus.edu)"
+                placeholder="Email address"
                 value={loginForm.email}
                 onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                 required
@@ -358,10 +495,12 @@ export default function App() {
                 onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                 required
               />
-              <button type="submit" className="btn-primary w-full">Sign In</button>
+              <button type="submit" disabled={Boolean(authBusy)} className="btn-primary w-full gap-2">
+                {authBusy === 'login' && <Spinner />}
+                {authBusy === 'login' ? 'Signing in...' : 'Sign In'}
+              </button>
               <p className="text-xs text-slate-500">
-                Seeded student: <code>ananya.aiml@campus.edu</code> / <code>ChangeMe@Student123</code><br />
-                Seeded admin: <code>admin@campus.edu</code> / <code>ChangeMe@Admin123</code>
+                Sign in with your verified student or administrator account.
               </p>
             </form>
 
@@ -377,7 +516,7 @@ export default function App() {
               <input
                 className="input-field"
                 type="email"
-                placeholder="ENTER VALID MAIL HERE"
+                placeholder="Institutional email address"
                 value={regForm.email}
                 onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
                 required
@@ -385,7 +524,7 @@ export default function App() {
               <input
                 className="input-field"
                 type="password"
-                placeholder="Password (e.g. StrongPass@123)"
+                placeholder="Password (8+ chars, upper, lower, digit, symbol)"
                 value={regForm.password}
                 onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
                 required
@@ -416,7 +555,10 @@ export default function App() {
                   onChange={(e) => setRegForm({ ...regForm, studentRollNumber: e.target.value })}
                 />
               </div>
-              <button type="submit" className="btn-primary w-full">Create Student Account</button>
+              <button type="submit" disabled={Boolean(authBusy)} className="btn-primary w-full gap-2">
+                {authBusy === 'register' && <Spinner />}
+                {authBusy === 'register' ? 'Creating account...' : 'Create Student Account'}
+              </button>
             </form>
           </div>
         ) : (
@@ -448,56 +590,127 @@ export default function App() {
               <div className="space-y-5">
                 <form onSubmit={handleCreateItem} className="card grid gap-3 p-5 md:grid-cols-3">
                   <h3 className="font-bold md:col-span-3">Add Item (with Magic-Byte Image Check)</h3>
-                  <input
-                    className="input-field"
-                    placeholder="Title"
-                    value={newItem.title}
-                    onChange={(e) => setNewItem({ ...newItem, title: e.target.value })}
-                    required
-                    minLength={3}
-                  />
-                  <select
-                    className="input-field"
-                    value={newItem.category}
-                    onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
-                  >
-                    {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
-                  </select>
-                  <select
-                    className="input-field"
-                    value={newItem.condition}
-                    onChange={(e) => setNewItem({ ...newItem, condition: e.target.value })}
-                  >
-                    {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
-                  </select>
-                  <input
-                    className="input-field md:col-span-2"
-                    placeholder="Description (min 10 chars)"
-                    value={newItem.description}
-                    onChange={(e) => setNewItem({ ...newItem, description: e.target.value })}
-                    required
-                    minLength={10}
-                  />
-                  <input
-                    className="input-field"
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={newItem.maxBorrowDays}
-                    onChange={(e) => setNewItem({ ...newItem, maxBorrowDays: Number(e.target.value) })}
-                  />
-                  <input
-                    className="input-field md:col-span-2"
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.webp"
-                    onChange={(e) => setImageFile(e.target.files?.[0] || null)}
-                  />
-                  <button type="submit" className="btn-primary">List Item</button>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="itemTitle">
+                      Item Title *
+                    </label>
+                    <input
+                      id="itemTitle"
+                      className="input-field"
+                      placeholder="e.g. Casio FX-991EX Calculator"
+                      value={newItem.title}
+                      onChange={(e) => setNewItem({ ...newItem, title: e.target.value })}
+                      required
+                      minLength={3}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="itemCategory">
+                      Category *
+                    </label>
+                    <select
+                      id="itemCategory"
+                      className="input-field"
+                      value={newItem.category}
+                      onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
+                    >
+                      {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="itemCondition">
+                      Condition *
+                    </label>
+                    <select
+                      id="itemCondition"
+                      className="input-field"
+                      value={newItem.condition}
+                      onChange={(e) => setNewItem({ ...newItem, condition: e.target.value })}
+                    >
+                      {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1 md:col-span-2">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="itemDesc">
+                      Description (min 10 chars) *
+                    </label>
+                    <input
+                      id="itemDesc"
+                      className="input-field"
+                      placeholder="Describe condition, included accessories, or pickup notes"
+                      value={newItem.description}
+                      onChange={(e) => setNewItem({ ...newItem, description: e.target.value })}
+                      required
+                      minLength={10}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="maxBorrowDays">
+                      No. of Borrowing Days (1–60) *
+                    </label>
+                    <input
+                      id="maxBorrowDays"
+                      className="input-field"
+                      type="number"
+                      min={1}
+                      max={60}
+                      placeholder="e.g. 14"
+                      value={newItem.maxBorrowDays}
+                      onChange={(e) => setNewItem({ ...newItem, maxBorrowDays: Number(e.target.value) })}
+                      required
+                    />
+                    <p className="text-[11px] text-slate-500">Maximum days a student can borrow this item.</p>
+                  </div>
+
+                  <div className="space-y-1 md:col-span-2">
+                    <label className="text-xs font-semibold text-slate-700" htmlFor="itemImages">
+                      Upload Photos (JPEG, PNG, WebP — up to 5 images)
+                    </label>
+                    <input
+                      ref={fileInputRef}
+                      id="itemImages"
+                      className="input-field"
+                      type="file"
+                      multiple
+                      accept=".jpg,.jpeg,.png,.webp"
+                      onChange={handleFileSelection}
+                    />
+                  </div>
+
+                  <div className="flex items-end">
+                    <button type="submit" disabled={creatingItem} className="btn-primary w-full gap-2">
+                      {creatingItem && <Spinner />}
+                      {creatingItem ? 'Uploading & Listing...' : 'List Item'}
+                    </button>
+                  </div>
+
+                  {imagePreviews.length > 0 && (
+                    <div className="space-y-2 md:col-span-3">
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>Selected photos ({imagePreviews.length}/5):</span>
+                        <button type="button" onClick={clearSelectedImages} className="font-semibold text-rose-600 hover:underline">
+                          Clear
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {imagePreviews.map((p) => (
+                          <div key={p.url} className="h-16 w-16 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                            <img src={p.url} alt={p.name} className="h-full w-full object-cover" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </form>
 
                 <div className="card space-y-4 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="font-bold">Catalog ({items.length})</h3>
+                    <h3 className="font-bold">Catalog ({itemsLoading ? 'loading...' : items.length})</h3>
                     <div className="flex flex-wrap gap-2">
                       <input
                         className="input-field !w-44"
@@ -523,45 +736,97 @@ export default function App() {
                         <option value="popular">Popular</option>
                         <option value="title_asc">Title A–Z</option>
                       </select>
-                      <button onClick={() => loadItems(filters)} className="btn-secondary">Apply</button>
+                      <button onClick={() => loadItems(filters)} disabled={itemsLoading} className="btn-secondary gap-1.5">
+                        {itemsLoading && <Spinner className="h-3.5 w-3.5" />}
+                        {itemsLoading ? 'Loading...' : 'Apply'}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {items.map((item) => {
-                      const isOwner = item.owner && String(item.owner._id) === String(user._id);
-                      return (
-                        <div key={item._id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
-                          {item.images?.[0]?.url && (
-                            <img src={item.images[0].url} alt={item.title} className="h-32 w-full rounded object-cover" />
-                          )}
-                          <div className="flex items-center justify-between text-xs">
-                            <span className={`rounded-full px-2 py-0.5 font-semibold ${item.isAvailable ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                              {item.status}
-                            </span>
-                            <span className="text-slate-500">{item.category}</span>
-                          </div>
-                          <div className="font-semibold">{item.title}</div>
-                          <div className="text-xs text-slate-600">{item.description}</div>
-                          <div className="text-xs text-slate-500">
-                            Owner: {item.owner?.fullName} • {item.condition}
-                          </div>
-                          <div className="mt-auto flex gap-2 pt-2">
-                            {!isOwner && item.status === 'AVAILABLE' && (
-                              <button onClick={() => handleRequestBorrow(item._id)} className="btn-primary !py-1.5 !text-xs">
-                                Request Borrow
-                              </button>
+                  {itemsLoading ? (
+                    <SectionLoader text="Fetching catalog items..." />
+                  ) : items.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-slate-500">No items found matching your filters.</p>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {items.map((item) => {
+                        const isOwner = item.owner && String(item.owner._id) === String(user._id);
+                        const itemImages = Array.isArray(item.images) ? item.images : [];
+                        const isReqBusy = busyItemKey === `request:${item._id}`;
+                        const isDelBusy = busyItemKey === `delete:${item._id}`;
+                        return (
+                          <div key={item._id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
+                            {itemImages.length > 0 && (
+                              <div className="space-y-1.5">
+                                <ItemImage
+                                  image={itemImages[0]}
+                                  alt={item.title}
+                                  className="h-36 w-full rounded object-cover"
+                                  onClick={() =>
+                                    setLightboxImage({
+                                      url: resolveAssetUrl(itemImages[0].url),
+                                      title: item.title,
+                                    })
+                                  }
+                                />
+                                {itemImages.length > 1 && (
+                                  <div className="flex gap-1.5 overflow-x-auto">
+                                    {itemImages.slice(1).map((img) => (
+                                      <ItemImage
+                                        key={img.filename || img.url}
+                                        image={img}
+                                        alt={item.title}
+                                        className="h-11 w-11 shrink-0 rounded border border-slate-200 object-cover"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            url: resolveAssetUrl(img.url),
+                                            title: item.title,
+                                          })
+                                        }
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             )}
-                            {(isOwner || user.role === 'ADMIN') && (
-                              <button onClick={() => handleDeleteItem(item._id)} className="btn-danger !py-1.5 !text-xs">
-                                Delete
-                              </button>
-                            )}
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`rounded-full px-2 py-0.5 font-semibold ${item.isAvailable ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                {item.status}
+                              </span>
+                              <span className="text-slate-500">{item.category}</span>
+                            </div>
+                            <div className="font-semibold">{item.title}</div>
+                            <div className="text-xs text-slate-600">{item.description}</div>
+                            <div className="text-xs text-slate-500">
+                              Owner: {item.owner?.fullName} • {item.condition} • Max {item.maxBorrowDays || 14} days
+                            </div>
+                            <div className="mt-auto flex gap-2 pt-2">
+                              {!isOwner && item.status === 'AVAILABLE' && (
+                                <button
+                                  onClick={() => handleRequestBorrow(item._id)}
+                                  disabled={isReqBusy}
+                                  className="btn-primary gap-1.5 !py-1.5 !text-xs"
+                                >
+                                  {isReqBusy && <Spinner className="h-3 w-3" />}
+                                  {isReqBusy ? 'Requesting...' : 'Request Borrow'}
+                                </button>
+                              )}
+                              {(isOwner || user.role === 'ADMIN') && (
+                                <button
+                                  onClick={() => handleDeleteItem(item._id)}
+                                  disabled={isDelBusy}
+                                  className="btn-danger gap-1.5 !py-1.5 !text-xs"
+                                >
+                                  {isDelBusy && <Spinner className="h-3 w-3" />}
+                                  {isDelBusy ? 'Deleting...' : 'Delete'}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -571,117 +836,169 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold">Borrow Requests &amp; Transactions</h3>
                   <div className="flex gap-2">
-                    <button onClick={() => handleExportCsv(false)} className="btn-secondary">Stream My CSV</button>
-                    <button onClick={loadBorrowing} className="btn-secondary">Refresh</button>
+                    <button
+                      onClick={() => handleExportCsv(false)}
+                      disabled={exportingCsv === 'my'}
+                      className="btn-secondary gap-1.5"
+                    >
+                      {exportingCsv === 'my' && <Spinner className="h-3.5 w-3.5" />}
+                      {exportingCsv === 'my' ? 'Exporting...' : 'Stream My CSV'}
+                    </button>
+                    <button onClick={loadBorrowing} disabled={borrowingLoading} className="btn-secondary gap-1.5">
+                      {borrowingLoading && <Spinner className="h-3.5 w-3.5" />}
+                      {borrowingLoading ? 'Refreshing...' : 'Refresh'}
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="card space-y-2 p-4">
-                    <h4 className="font-semibold">Received Requests (As Owner)</h4>
-                    {received.length === 0 && <p className="text-xs text-slate-500">No received requests.</p>}
-                    {received.map((r) => (
-                      <div key={r._id} className="space-y-1 rounded border border-slate-200 p-2.5 text-sm">
-                        <div className="flex justify-between font-medium">
-                          <span>{r.item?.title}</span>
-                          <span className="text-xs text-slate-500">{r.status}</span>
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          From: {r.borrower?.fullName} ({r.startDate?.slice(0, 10)} → {r.endDate?.slice(0, 10)})
-                        </div>
-                        {r.status === 'PENDING' && (
-                          <div className="flex gap-2 pt-1">
-                            <button onClick={() => openApproveModal(r)} className="btn-primary !py-1 !text-xs">Approve</button>
-                            <button onClick={() => handleRequestAction(r._id, 'reject')} className="btn-danger !py-1 !text-xs">Reject</button>
-                          </div>
-                        )}
-                        {r.status === 'APPROVED' && r.ownerContactPhone && (
-                          <div className="mt-1 rounded bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
-                            Shared with borrower: <strong>{r.ownerContactPhone}</strong>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                {borrowingLoading ? (
+                  <div className="card p-6">
+                    <SectionLoader text="Loading requests and transactions..." />
                   </div>
-
-                  <div className="card space-y-2 p-4">
-                    <h4 className="font-semibold">Sent Requests (As Borrower)</h4>
-                    {sent.length === 0 && <p className="text-xs text-slate-500">No sent requests.</p>}
-                    {sent.map((r) => (
-                      <div key={r._id} className="space-y-1 rounded border border-slate-200 p-2.5 text-sm">
-                        <div className="flex justify-between font-medium">
-                          <span>{r.item?.title}</span>
-                          <span className="text-xs text-slate-500">{r.status}</span>
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          Owner: {r.owner?.fullName} ({r.startDate?.slice(0, 10)} → {r.endDate?.slice(0, 10)})
-                        </div>
-                        {r.status === 'PENDING' && (
-                          <div className="space-y-1.5 pt-1">
-                            <p className="text-xs text-slate-500">
-                              Owner&apos;s mobile number will appear here once approved.
-                            </p>
-                            <button onClick={() => handleRequestAction(r._id, 'cancel')} className="btn-secondary !py-1 !text-xs">
-                              Cancel
-                            </button>
-                          </div>
-                        )}
-                        {r.status === 'APPROVED' && r.ownerContactPhone && (
-                          <div className="mt-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
-                            Owner Mobile:{' '}
-                            <a href={`tel:${r.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
-                              {r.ownerContactPhone}
-                            </a>{' '}
-                            <span className="text-emerald-700">(tap to call &amp; coordinate pickup)</span>
-                          </div>
-                        )}
+                ) : (
+                  <>
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="card space-y-2 p-4">
+                        <h4 className="font-semibold">Received Requests (As Owner)</h4>
+                        {received.length === 0 && <p className="text-xs text-slate-500">No received requests.</p>}
+                        {received.map((r) => {
+                          const rejectBusy = busyActionKey === `req:${r._id}:reject`;
+                          return (
+                            <div key={r._id} className="space-y-1 rounded border border-slate-200 p-2.5 text-sm">
+                              <div className="flex justify-between font-medium">
+                                <span>{r.item?.title}</span>
+                                <span className="text-xs text-slate-500">{r.status}</span>
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                From: {r.borrower?.fullName} ({r.startDate?.slice(0, 10)} → {r.endDate?.slice(0, 10)})
+                              </div>
+                              {r.status === 'PENDING' && (
+                                <div className="flex gap-2 pt-1">
+                                  <button onClick={() => openApproveModal(r)} className="btn-primary !py-1 !text-xs">Approve</button>
+                                  <button
+                                    onClick={() => handleRequestAction(r._id, 'reject')}
+                                    disabled={rejectBusy}
+                                    className="btn-danger gap-1 !py-1 !text-xs"
+                                  >
+                                    {rejectBusy && <Spinner className="h-3 w-3" />}
+                                    {rejectBusy ? 'Rejecting...' : 'Reject'}
+                                  </button>
+                                </div>
+                              )}
+                              {r.status === 'APPROVED' && r.ownerContactPhone && (
+                                <div className="mt-1 rounded bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                                  Shared with borrower: <strong>{r.ownerContactPhone}</strong>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    ))}
-                  </div>
-                </div>
 
-                <div className="card space-y-2 p-4">
-                  <h4 className="font-semibold">Transactions (APPROVED → BORROWED → RETURN_REQUESTED → RETURNED)</h4>
-                  {transactions.length === 0 && <p className="text-xs text-slate-500">No transactions yet.</p>}
-                  {transactions.map((t) => {
-                    const isOwner = String(t.owner?._id || t.owner) === String(user._id);
-                    const isBorrower = String(t.borrower?._id || t.borrower) === String(user._id);
-                    return (
-                      <div key={t._id} className="space-y-1 rounded border border-slate-200 p-3 text-sm">
-                        <div className="flex justify-between font-medium">
-                          <span>{t.item?.title}</span>
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{t.status}</span>
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          Owner: {t.owner?.fullName} • Borrower: {t.borrower?.fullName} • Due: {t.expectedReturnDate?.slice(0, 10)}
-                        </div>
-                        {t.ownerContactPhone && (
-                          <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
-                            {isOwner ? 'Your mobile shared for this borrow: ' : 'Owner Mobile: '}
-                            <a href={`tel:${t.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
-                              {t.ownerContactPhone}
-                            </a>
-                            {isBorrower && <span className="text-emerald-700"> (call to coordinate pickup/return)</span>}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {t.status === 'APPROVED' && isOwner && (
-                            <button onClick={() => handleTxnAction(t._id, 'handOver')} className="btn-primary !py-1 !text-xs">Hand Over</button>
-                          )}
-                          {t.status === 'BORROWED' && isBorrower && (
-                            <button onClick={() => handleTxnAction(t._id, 'requestReturn')} className="btn-primary !py-1 !text-xs">Request Return</button>
-                          )}
-                          {['BORROWED', 'RETURN_REQUESTED'].includes(t.status) && (isOwner || user.role === 'ADMIN') && (
-                            <button onClick={() => handleTxnAction(t._id, 'confirmReturn')} className="btn-primary !py-1 !text-xs">Confirm Return</button>
-                          )}
-                          {t.status === 'APPROVED' && (
-                            <button onClick={() => handleTxnAction(t._id, 'cancel')} className="btn-danger !py-1 !text-xs">Cancel</button>
-                          )}
-                        </div>
+                      <div className="card space-y-2 p-4">
+                        <h4 className="font-semibold">Sent Requests (As Borrower)</h4>
+                        {sent.length === 0 && <p className="text-xs text-slate-500">No sent requests.</p>}
+                        {sent.map((r) => {
+                          const cancelBusy = busyActionKey === `req:${r._id}:cancel`;
+                          return (
+                            <div key={r._id} className="space-y-1 rounded border border-slate-200 p-2.5 text-sm">
+                              <div className="flex justify-between font-medium">
+                                <span>{r.item?.title}</span>
+                                <span className="text-xs text-slate-500">{r.status}</span>
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                Owner: {r.owner?.fullName} ({r.startDate?.slice(0, 10)} → {r.endDate?.slice(0, 10)})
+                              </div>
+                              {r.status === 'PENDING' && (
+                                <div className="space-y-1.5 pt-1">
+                                  <p className="text-xs text-slate-500">
+                                    Owner&apos;s mobile number will appear here once approved.
+                                  </p>
+                                  <button
+                                    onClick={() => handleRequestAction(r._id, 'cancel')}
+                                    disabled={cancelBusy}
+                                    className="btn-secondary gap-1 !py-1 !text-xs"
+                                  >
+                                    {cancelBusy && <Spinner className="h-3 w-3" />}
+                                    {cancelBusy ? 'Cancelling...' : 'Cancel'}
+                                  </button>
+                                </div>
+                              )}
+                              {r.status === 'APPROVED' && r.ownerContactPhone && (
+                                <div className="mt-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                                  Owner Mobile:{' '}
+                                  <a href={`tel:${r.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
+                                    {r.ownerContactPhone}
+                                  </a>{' '}
+                                  <span className="text-emerald-700">(tap to call &amp; coordinate pickup)</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+
+                    <div className="card space-y-2 p-4">
+                      <h4 className="font-semibold">Transactions (APPROVED → BORROWED → RETURN_REQUESTED → RETURNED)</h4>
+                      {transactions.length === 0 && <p className="text-xs text-slate-500">No transactions yet.</p>}
+                      {transactions.map((t) => {
+                        const isOwner = String(t.owner?._id || t.owner) === String(user._id);
+                        const isBorrower = String(t.borrower?._id || t.borrower) === String(user._id);
+                        const hoBusy = busyActionKey === `txn:${t._id}:handOver`;
+                        const rrBusy = busyActionKey === `txn:${t._id}:requestReturn`;
+                        const crBusy = busyActionKey === `txn:${t._id}:confirmReturn`;
+                        const cxBusy = busyActionKey === `txn:${t._id}:cancel`;
+                        return (
+                          <div key={t._id} className="space-y-1 rounded border border-slate-200 p-3 text-sm">
+                            <div className="flex justify-between font-medium">
+                              <span>{t.item?.title}</span>
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{t.status}</span>
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              Owner: {t.owner?.fullName} • Borrower: {t.borrower?.fullName} • Due: {t.expectedReturnDate?.slice(0, 10)}
+                            </div>
+                            {t.ownerContactPhone && (
+                              <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900">
+                                {isOwner ? 'Your mobile shared for this borrow: ' : 'Owner Mobile: '}
+                                <a href={`tel:${t.ownerContactPhone.replace(/\s+/g, '')}`} className="font-bold underline">
+                                  {t.ownerContactPhone}
+                                </a>
+                                {isBorrower && <span className="text-emerald-700"> (call to coordinate pickup/return)</span>}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {t.status === 'APPROVED' && isOwner && (
+                                <button onClick={() => handleTxnAction(t._id, 'handOver')} disabled={hoBusy} className="btn-primary gap-1 !py-1 !text-xs">
+                                  {hoBusy && <Spinner className="h-3 w-3" />}
+                                  {hoBusy ? 'Updating...' : 'Hand Over'}
+                                </button>
+                              )}
+                              {t.status === 'BORROWED' && isBorrower && (
+                                <button onClick={() => handleTxnAction(t._id, 'requestReturn')} disabled={rrBusy} className="btn-primary gap-1 !py-1 !text-xs">
+                                  {rrBusy && <Spinner className="h-3 w-3" />}
+                                  {rrBusy ? 'Updating...' : 'Request Return'}
+                                </button>
+                              )}
+                              {['BORROWED', 'RETURN_REQUESTED', 'OVERDUE'].includes(t.status) && (isOwner || user.role === 'ADMIN') && (
+                                <button onClick={() => handleTxnAction(t._id, 'confirmReturn')} disabled={crBusy} className="btn-primary gap-1 !py-1 !text-xs">
+                                  {crBusy && <Spinner className="h-3 w-3" />}
+                                  {crBusy ? 'Confirming...' : 'Confirm Return'}
+                                </button>
+                              )}
+                              {t.status === 'APPROVED' && (
+                                <button onClick={() => handleTxnAction(t._id, 'cancel')} disabled={cxBusy} className="btn-danger gap-1 !py-1 !text-xs">
+                                  {cxBusy && <Spinner className="h-3 w-3" />}
+                                  {cxBusy ? 'Cancelling...' : 'Cancel'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -690,42 +1007,60 @@ export default function App() {
                 <div className="flex items-center justify-between">
                   <h3 className="font-bold">Admin Panel (RBAC Protected)</h3>
                   <div className="flex gap-2">
-                    <button onClick={() => handleExportCsv(true)} className="btn-primary">Stream All Transactions CSV</button>
-                    <button onClick={loadAdmin} className="btn-secondary">Refresh</button>
+                    <button
+                      onClick={() => handleExportCsv(true)}
+                      disabled={exportingCsv === 'admin'}
+                      className="btn-primary gap-1.5"
+                    >
+                      {exportingCsv === 'admin' && <Spinner className="h-3.5 w-3.5" />}
+                      {exportingCsv === 'admin' ? 'Exporting...' : 'Stream All Transactions CSV'}
+                    </button>
+                    <button onClick={loadAdmin} disabled={adminLoading} className="btn-secondary gap-1.5">
+                      {adminLoading && <Spinner className="h-3.5 w-3.5" />}
+                      {adminLoading ? 'Refreshing...' : 'Refresh'}
+                    </button>
                   </div>
                 </div>
-                {adminStats && (
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                    <div className="card p-4"><div className="text-xs text-slate-500">Users</div><div className="text-2xl font-bold text-teal-700">{adminStats.users.total}</div></div>
-                    <div className="card p-4"><div className="text-xs text-slate-500">Items Available</div><div className="text-2xl font-bold text-teal-700">{adminStats.items.available}/{adminStats.items.total}</div></div>
-                    <div className="card p-4"><div className="text-xs text-slate-500">Pending Requests</div><div className="text-2xl font-bold text-teal-700">{adminStats.requests.pending}</div></div>
-                    <div className="card p-4"><div className="text-xs text-slate-500">SQLite Verified</div><div className="text-2xl font-bold text-teal-700">{adminStats.registry.verifiedRecords}</div></div>
+                {adminLoading ? (
+                  <div className="card p-6">
+                    <SectionLoader text="Loading admin dashboard, SQLite registry, and audit logs..." />
                   </div>
+                ) : (
+                  <>
+                    {adminStats && (
+                      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                        <div className="card p-4"><div className="text-xs text-slate-500">Users</div><div className="text-2xl font-bold text-teal-700">{adminStats.users.total}</div></div>
+                        <div className="card p-4"><div className="text-xs text-slate-500">Items Available</div><div className="text-2xl font-bold text-teal-700">{adminStats.items.available}/{adminStats.items.total}</div></div>
+                        <div className="card p-4"><div className="text-xs text-slate-500">Pending Requests</div><div className="text-2xl font-bold text-teal-700">{adminStats.requests.pending}</div></div>
+                        <div className="card p-4"><div className="text-xs text-slate-500">SQLite Verified</div><div className="text-2xl font-bold text-teal-700">{adminStats.registry.verifiedRecords}</div></div>
+                      </div>
+                    )}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="card space-y-2 p-4">
+                        <h4 className="font-semibold">SQLite Institutions &amp; Departments</h4>
+                        {adminInstitutions.map((i) => (
+                          <div key={i.id} className="rounded border border-slate-200 p-2.5 text-sm">
+                            <div className="font-medium">{i.name} ({i.code})</div>
+                            <div className="text-xs text-slate-500">
+                              {i.email_domain} • Depts: {(i.departments || []).map((d) => d.code).join(', ')}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="card space-y-2 p-4">
+                        <h4 className="font-semibold">Recent Audit Logs (MongoDB + logs/audit.log)</h4>
+                        {auditLogs.map((l) => (
+                          <div key={l._id} className="rounded border border-slate-200 p-2.5 text-sm">
+                            <div className="font-medium">{l.action}</div>
+                            <div className="text-xs text-slate-500">
+                              {l.actorRole} • {l.resourceType} • {l.createdAt?.slice(0, 19).replace('T', ' ')}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
                 )}
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="card space-y-2 p-4">
-                    <h4 className="font-semibold">SQLite Institutions &amp; Departments</h4>
-                    {adminInstitutions.map((i) => (
-                      <div key={i.id} className="rounded border border-slate-200 p-2.5 text-sm">
-                        <div className="font-medium">{i.name} ({i.code})</div>
-                        <div className="text-xs text-slate-500">
-                          {i.email_domain} • Depts: {(i.departments || []).map((d) => d.code).join(', ')}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="card space-y-2 p-4">
-                    <h4 className="font-semibold">Recent Audit Logs (MongoDB + logs/audit.log)</h4>
-                    {auditLogs.map((l) => (
-                      <div key={l._id} className="rounded border border-slate-200 p-2.5 text-sm">
-                        <div className="font-medium">{l.action}</div>
-                        <div className="text-xs text-slate-500">
-                          {l.actorRole} • {l.resourceType} • {l.createdAt?.slice(0, 19).replace('T', ' ')}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
               </div>
             )}
           </>
@@ -774,11 +1109,35 @@ export default function App() {
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-primary" disabled={approving}>
+              <button type="submit" className="btn-primary gap-1.5" disabled={approving}>
+                {approving && <Spinner className="h-3.5 w-3.5" />}
                 {approving ? 'Approving...' : 'Approve & Share Number'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className="relative max-h-[90vh] max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              className="absolute -top-10 right-0 rounded bg-white/90 px-3 py-1 text-xs font-semibold text-slate-900 hover:bg-white"
+            >
+              Close
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              className="max-h-[85vh] w-auto rounded-lg object-contain shadow-2xl"
+            />
+            <p className="mt-2 text-center text-xs text-slate-200">{lightboxImage.title}</p>
+          </div>
         </div>
       )}
     </div>

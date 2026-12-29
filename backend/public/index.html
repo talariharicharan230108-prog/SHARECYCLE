@@ -89,11 +89,12 @@
                 </select>
               </label>
               <label class="span-2">Description <input type="text" name="description" required minlength="10" /></label>
-              <label>Max Days <input type="number" name="maxBorrowDays" value="14" min="1" max="60" /></label>
-              <label class="span-2">Image (JPEG/PNG/WebP, optional) <input type="file" name="images" accept=".jpg,.jpeg,.png,.webp" /></label>
+              <label>No. of Borrowing Days (1–60) <input type="number" name="maxBorrowDays" value="14" min="1" max="60" placeholder="e.g. 14" /></label>
+              <label class="span-2">Image (JPEG/PNG/WebP, optional, max 5) <input type="file" name="images" id="itemImagesInput" accept=".jpg,.jpeg,.png,.webp" multiple /></label>
               <div class="align-end">
-                <button type="submit" class="btn btn-primary">List Item</button>
+                <button type="submit" id="addItemBtn" class="btn btn-primary">List Item</button>
               </div>
+              <div id="imagePreviewStrip" class="span-3 preview-strip hidden"></div>
             </form>
           </div>
 

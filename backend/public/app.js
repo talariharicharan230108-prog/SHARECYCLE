@@ -120,30 +120,56 @@ async function restoreSession() {
   }
 }
 
+function setBtnBusy(btn, isBusy, busyText = 'Working...') {
+  if (!btn) return;
+  if (isBusy) {
+    if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner" style="width:12px;height:12px;border-width:2px;vertical-align:middle;margin-right:6px;"></span>${escapeHtml(busyText)}`;
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.origText) {
+      btn.textContent = btn.dataset.origText;
+      delete btn.dataset.origText;
+    }
+  }
+}
+
 async function loadItems(params = '') {
+  const list = $('itemsList');
+  list.innerHTML = '<div class="loader-row span-3"><span class="spinner"></span><span>Loading catalog...</span></div>';
   try {
     const { data } = await apiFetch(`/items${params ? `?${params}` : ''}`);
-    const list = $('itemsList');
     if (!data.items.length) {
-      list.innerHTML = '<p class="muted">No items found.</p>';
+      list.innerHTML = '<p class="muted span-3">No items found.</p>';
       return;
     }
     list.innerHTML = data.items
       .map((item) => {
         const isOwner = currentUser && item.owner && String(item.owner._id) === String(currentUser._id);
-        const img = item.images?.[0]?.url
-          ? `<img src="${escapeHtml(item.images[0].url)}" alt="${escapeHtml(item.title)}" />`
+        const imgs = Array.isArray(item.images) ? item.images.filter((i) => i && i.url) : [];
+        const imgHtml = imgs.length
+          ? `<img src="${escapeHtml(imgs[0].url)}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-fallback&quot;>Image unavailable</div>'" />` +
+            (imgs.length > 1
+              ? `<div class="img-thumbs">${imgs
+                  .slice(1)
+                  .map(
+                    (i) =>
+                      `<img src="${escapeHtml(i.url)}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.style.display='none'" />`
+                  )
+                  .join('')}</div>`
+              : '')
           : '';
         return `
           <div class="item-card">
-            ${img}
+            ${imgHtml}
             <div class="row-between">
               <span class="badge ${item.isAvailable ? 'badge-ok' : 'badge-warn'}">${escapeHtml(item.status)}</span>
               <span class="muted">${escapeHtml(item.category)}</span>
             </div>
             <strong>${escapeHtml(item.title)}</strong>
             <span class="muted">${escapeHtml(item.description.slice(0, 90))}</span>
-            <span class="muted">Owner: ${escapeHtml(item.owner?.fullName || 'Unknown')} • ${escapeHtml(item.condition)}</span>
+            <span class="muted">Owner: ${escapeHtml(item.owner?.fullName || 'Unknown')} • ${escapeHtml(item.condition)} • Max ${escapeHtml(item.maxBorrowDays || 14)} days</span>
             <div class="row mt">
               ${
                 !isOwner && item.status === 'AVAILABLE'
@@ -160,11 +186,15 @@ async function loadItems(params = '') {
       })
       .join('');
   } catch (err) {
+    list.innerHTML = '<p class="muted span-3">Failed to load items.</p>';
     showAlert(err.message, true);
   }
 }
 
 async function loadBorrowing() {
+  $('receivedList').innerHTML = '<div class="loader-row"><span class="spinner"></span><span>Loading...</span></div>';
+  $('sentList').innerHTML = '<div class="loader-row"><span class="spinner"></span><span>Loading...</span></div>';
+  $('txnList').innerHTML = '<div class="loader-row"><span class="spinner"></span><span>Loading transactions...</span></div>';
   try {
     const [recv, sent, txns] = await Promise.all([
       apiFetch('/borrow-requests/received'),
@@ -256,6 +286,9 @@ async function loadBorrowing() {
 
 async function loadAdmin() {
   if (currentUser?.role !== 'ADMIN') return;
+  $('adminStats').innerHTML = '<div class="loader-row span-3"><span class="spinner"></span><span>Loading admin dashboard...</span></div>';
+  $('adminInstList').innerHTML = '<div class="loader-row"><span class="spinner"></span><span>Loading...</span></div>';
+  $('adminAuditList').innerHTML = '<div class="loader-row"><span class="spinner"></span><span>Loading...</span></div>';
   try {
     const [dash, insts, logs] = await Promise.all([
       apiFetch('/admin/dashboard'),
@@ -298,6 +331,8 @@ document.querySelectorAll('.tab').forEach((btn) => {
 
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = e.target.querySelector('button[type="submit"]');
+  setBtnBusy(btn, true, 'Signing in...');
   try {
     const fd = new FormData(e.target);
     const { data } = await apiFetch('/auth/login', {
@@ -314,11 +349,15 @@ $('loginForm').addEventListener('submit', async (e) => {
     if (currentUser.role === 'ADMIN') await loadAdmin();
   } catch (err) {
     showAlert(err.message, true);
+  } finally {
+    setBtnBusy(btn, false);
   }
 });
 
 $('registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = e.target.querySelector('button[type="submit"]');
+  setBtnBusy(btn, true, 'Creating...');
   try {
     const body = Object.fromEntries(new FormData(e.target).entries());
     const { data } = await apiFetch('/auth/register', { method: 'POST', body: JSON.stringify(body) });
@@ -331,6 +370,8 @@ $('registerForm').addEventListener('submit', async (e) => {
     await loadBorrowing();
   } catch (err) {
     showAlert(err.message, true);
+  } finally {
+    setBtnBusy(btn, false);
   }
 });
 
@@ -347,20 +388,48 @@ $('logoutBtn').addEventListener('click', async () => {
   showAlert('Logged out and JWT revoked server-side.');
 });
 
+const previewStrip = $('imagePreviewStrip');
+const itemImagesInput = $('itemImagesInput');
+if (itemImagesInput && previewStrip) {
+  itemImagesInput.addEventListener('change', () => {
+    const files = Array.from(itemImagesInput.files || []).slice(0, 5);
+    previewStrip.innerHTML = '';
+    if (!files.length) {
+      previewStrip.classList.add('hidden');
+      return;
+    }
+    previewStrip.classList.remove('hidden');
+    files.forEach((f) => {
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(f);
+      img.alt = f.name;
+      img.onload = () => URL.revokeObjectURL(img.src);
+      previewStrip.appendChild(img);
+    });
+  });
+}
+
 $('addItemForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const submitBtn = $('addItemBtn');
+  setBtnBusy(submitBtn, true, 'Uploading...');
   try {
     const fd = new FormData(e.target);
-    const img = fd.get('images');
-    if (img instanceof File && img.size === 0) {
-      fd.delete('images');
-    }
+    const allFiles = fd.getAll('images').filter((f) => f instanceof File && f.size > 0);
+    fd.delete('images');
+    allFiles.slice(0, 5).forEach((f) => fd.append('images', f));
     await apiFetch('/items', { method: 'POST', body: fd });
     e.target.reset();
+    if (previewStrip) {
+      previewStrip.innerHTML = '';
+      previewStrip.classList.add('hidden');
+    }
     showAlert('Item created successfully.');
     await loadItems();
   } catch (err) {
     showAlert(err.message, true);
+  } finally {
+    setBtnBusy(submitBtn, false);
   }
 });
 

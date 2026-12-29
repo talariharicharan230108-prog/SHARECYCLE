@@ -12,6 +12,7 @@ const {
 } = require('../utils/helpers');
 const { assertOwnerOrAdmin } = require('../middleware/auth');
 const { logAudit } = require('./auditService');
+const config = require('../config/env');
 const { ITEMS_UPLOAD_DIR } = require('../config/upload');
 const {
   ITEM_STATUS,
@@ -40,7 +41,7 @@ function buildImageDocs(files = []) {
     originalName: String(file.originalname || 'image').slice(0, 200),
     mimeType: file.verifiedMimeType || file.mimetype,
     sizeBytes: file.size,
-    url: `/api/files/items/${file.filename}`,
+    url: `${config.apiPrefix}/files/items/${file.filename}`,
   }));
 }
 

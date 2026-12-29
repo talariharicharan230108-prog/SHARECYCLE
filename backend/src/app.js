@@ -24,7 +24,14 @@ function createApp() {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
-      contentSecurityPolicy: config.isProduction ? undefined : false,
+      contentSecurityPolicy: config.isProduction
+        ? {
+            directives: {
+              ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+              'img-src': ["'self'", 'data:', 'blob:', ...config.corsOrigins],
+            },
+          }
+        : false,
     })
   );
   app.use(corsMiddleware);
